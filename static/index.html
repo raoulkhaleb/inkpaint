@@ -1,0 +1,559 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>InkPaint: any image, layer by layer, for Inkscape</title>
+<style>
+  :root {
+    --paper: #f6f3ee; --card: #fffdf9; --ink: #1f1d1a; --muted: #6f6a62; --line: #e3ddd3;
+    --accent: #c2410c; --accent-soft: #fde8dc; --ok: #3f7d4e;
+    --radius: 12px; --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--paper); color: var(--ink);
+         font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header { display: flex; align-items: center; gap: 12px; padding: 14px 28px; border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 19px; margin: 0; letter-spacing: -.01em; }
+  header h1 span { color: var(--accent); }
+  header .sub { color: var(--muted); font-size: 14px; }
+  header .spacer { flex: 1; }
+  .chip { font-size: 12.5px; padding: 3px 10px; border-radius: 99px; border: 1px solid var(--line); background: var(--card); color: var(--muted); }
+  .chip.ok { color: var(--ok); border-color: #bcd8c3; }
+  main { max-width: 1280px; margin: 0 auto; padding: 28px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 20px; }
+  button, .btn { font: inherit; font-size: 14px; border: 1px solid var(--line); background: var(--card); color: var(--ink);
+         padding: 7px 14px; border-radius: 8px; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; gap: 6px; }
+  button:hover, .btn:hover { border-color: #cfc6b8; background: #fbf8f3; }
+  button.primary, .btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  button.primary:hover, .btn.primary:hover { background: #a93a0b; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  label { font-size: 13.5px; color: var(--muted); }
+  select, input[type=number] { font: inherit; font-size: 14px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+
+  /* upload */
+  #upload { display: grid; grid-template-columns: 1.4fr 1fr; gap: 24px; }
+  #drop { border: 2px dashed #d6cdbf; border-radius: var(--radius); min-height: 340px; display: grid; place-items: center;
+          text-align: center; cursor: pointer; background: var(--card); transition: .15s; padding: 24px; }
+  #drop.over { border-color: var(--accent); background: var(--accent-soft); }
+  #drop img { max-width: 100%; max-height: 300px; border-radius: 8px; }
+  #drop .big { font-size: 18px; font-weight: 600; }
+  .opts { display: grid; gap: 14px; }
+  .opt { display: grid; gap: 4px; }
+  .opt small { color: var(--muted); font-size: 12.5px; }
+  .how { font-size: 14px; color: var(--muted); }
+  .how ol { padding-left: 20px; margin: 8px 0 0; }
+  .how li { margin-bottom: 4px; }
+  #recent { margin-top: 24px; }
+  #recent a { display: inline-block; margin: 0 8px 8px 0; font-size: 13px; }
+
+  /* result */
+  #result { display: none; grid-template-columns: minmax(0, 1.5fr) minmax(340px, 1fr); gap: 24px; align-items: start; }
+  .stage { position: relative; background: #fff; border: 1px solid var(--line); border-radius: var(--radius); padding: 14px;
+           display: grid; place-items: center; }
+  .stage .frame { position: relative; line-height: 0; }
+  .stage canvas, .stage img.orig { max-width: 100%; max-height: 68vh; width: auto; height: auto; image-rendering: auto; border-radius: 4px; }
+  #overlay, #orig { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  #orig { opacity: 0; transition: opacity .2s; object-fit: fill; }
+  .frame.show-orig #orig { opacity: 1; }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 12px; }
+  .controls .grow { flex: 1; }
+  #scrub { width: 100%; margin-top: 10px; accent-color: var(--accent); }
+  .progress-text { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+  .side { display: grid; gap: 16px; }
+  .step-card h2 { margin: 0 0 2px; font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  .step-card .title { font-size: 20px; font-weight: 650; margin-bottom: 10px; }
+  .swatch-row { display: flex; gap: 14px; align-items: center; }
+  .swatch { width: 56px; height: 56px; border-radius: 10px; border: 1px solid rgba(0,0,0,.12); flex: none; cursor: pointer; }
+  .facts { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; font-size: 14px; }
+  .facts dt { color: var(--muted); }
+  .facts dd { margin: 0; font-variant-numeric: tabular-nums; }
+  .mono { font-family: var(--mono); }
+  .inkscape-howto { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); font-size: 13.5px; }
+  .inkscape-howto ol { margin: 6px 0 0; padding-left: 18px; }
+  .inkscape-howto kbd { font-family: var(--mono); font-size: 12px; border: 1px solid var(--line); border-bottom-width: 2px;
+         border-radius: 4px; padding: 0 4px; background: #fff; }
+
+  .layers { display: grid; gap: 8px; }
+  .layer { display: grid; grid-template-columns: 64px 1fr; gap: 12px; padding: 8px; border-radius: 10px; border: 1px solid transparent; cursor: pointer; }
+  .layer:hover { background: #faf6f0; }
+  .layer.active { border-color: var(--accent); background: var(--accent-soft); }
+  .layer img { width: 64px; height: 64px; object-fit: cover; border-radius: 6px; border: 1px solid var(--line); background: #fff; }
+  .layer .n { font-weight: 600; }
+  .layer .meta { font-size: 12.5px; color: var(--muted); }
+  .layer .chips { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 4px; }
+  .layer .chips i { width: 14px; height: 14px; border-radius: 3px; border: 1px solid rgba(0,0,0,.1); cursor: pointer; }
+  .layer .chips i.on { outline: 2px solid var(--ink); outline-offset: 1px; }
+  .err { display: inline-block; font-variant-numeric: tabular-nums; }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+  .muted { color: var(--muted); font-size: 13px; }
+  .draw-card .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
+  .draw-card ul { margin: 8px 0 0; padding-left: 18px; font-size: 13px; color: var(--muted); }
+  .bar { height: 8px; background: #efe9df; border-radius: 99px; overflow: hidden; margin-top: 10px; }
+  .bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .5s; }
+  #drawMsg { font-size: 13.5px; margin-top: 8px; font-variant-numeric: tabular-nums; }
+  #drawMsg.err { color: #b42318; }
+  #busy { display: none; position: fixed; inset: 0; background: rgba(246,243,238,.8); place-items: center; z-index: 9; }
+  #busy .card { text-align: center; }
+  .spin { width: 28px; height: 28px; border: 3px solid var(--line); border-top-color: var(--accent); border-radius: 50%;
+          animation: spin 1s linear infinite; margin: 0 auto 10px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  #toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--ink); color: #fff;
+           padding: 8px 16px; border-radius: 8px; font-size: 14px; opacity: 0; transition: opacity .2s; pointer-events: none; }
+  #toast.on { opacity: 1; }
+  @media (max-width: 900px) { #upload, #result { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Ink<span>Paint</span></h1>
+  <div class="sub">any image → painted layer by layer → Inkscape</div>
+  <div class="spacer"></div>
+  <button id="newBtn" style="display:none">New image</button>
+  <span id="inkChip" class="chip">checking Inkscape…</span>
+</header>
+
+<main>
+  <section id="uploadView">
+    <div id="upload">
+      <div id="drop">
+        <div>
+          <div class="big">Drop an image here</div>
+          <div class="muted">or click to choose: JPG, PNG, WebP, GIF…</div>
+          <input id="file" type="file" accept="image/*" hidden>
+        </div>
+      </div>
+      <div class="card opts">
+        <div class="opt">
+          <label for="detail">Detail</label>
+          <select id="detail">
+            <option value="quick">Quick: painterly, ~10k strokes</option>
+            <option value="detailed" selected>Detailed: down to single pixels</option>
+            <option value="exact">Exact: every last pixel (most strokes)</option>
+          </select>
+        </div>
+        <div class="opt">
+          <label for="size">Canvas size (long side, px)</label>
+          <input id="size" type="number" min="64" max="1200" step="2" value="600">
+          <small>Brush sizes scale with it. 538 is what the Dr Doom painting used.</small>
+        </div>
+        <div class="opt">
+          <label for="colours">Colours per layer</label>
+          <select id="colours">
+            <option value="0.5">Fewer (simpler palette)</option>
+            <option value="1" selected>Normal</option>
+            <option value="1.5">More (closer colours)</option>
+          </select>
+        </div>
+        <div class="opt">
+          <label><input id="ink" type="checkbox" checked> Quick only: finish with a 1 px ink layer for dark lines</label>
+        </div>
+        <button id="go" class="primary" disabled>Analyse and plan the painting</button>
+        <div class="how">
+          How it works:
+          <ol>
+            <li>The image is cut into a grid of big cells and each cell is painted with one short stroke, in a reduced palette.</li>
+            <li>Each next layer uses a grid half as big and paints <em>only where the canvas is still wrong</em>, down to single pixels.</li>
+            <li>Light colours go first in every layer, so dark detail lands on top.</li>
+            <li>You get an Inkscape SVG with one Inkscape layer per paint layer and one sub-layer per colour step.</li>
+          </ol>
+        </div>
+      </div>
+    </div>
+    <div id="recent"></div>
+  </section>
+
+  <section id="result">
+    <div>
+      <div class="stage">
+        <div class="frame" id="frame">
+          <canvas id="cv"></canvas>
+          <canvas id="overlay"></canvas>
+          <img id="orig" alt="original">
+        </div>
+      </div>
+      <input id="scrub" type="range" min="0" value="0" step="1">
+      <div class="controls">
+        <button id="restart" title="Back to the blank canvas (Home)">⏮</button>
+        <button id="prev" title="Previous step (←)">◀ Step</button>
+        <button id="play" class="primary" title="Play / pause (Space)">▶ Play</button>
+        <button id="next" title="Next step (→)">Step ▶</button>
+        <button id="end" title="Finished painting (End)">⏭</button>
+        <select id="speed" title="Strokes per frame">
+          <option value="1">Very slow</option>
+          <option value="6">Slow</option>
+          <option value="30" selected>Normal</option>
+          <option value="150">Fast</option>
+          <option value="1000">Very fast</option>
+        </select>
+        <label><input id="hl" type="checkbox" checked> highlight step</label>
+        <span class="grow"></span>
+        <button id="origBtn" title="Hold to see the original (O)">Original</button>
+      </div>
+      <div class="controls"><span id="ptext" class="progress-text"></span></div>
+    </div>
+
+    <div class="side">
+      <div class="card step-card">
+        <h2 id="sLayer">Layer</h2>
+        <div class="title" id="sTitle">Step</div>
+        <div class="swatch-row">
+          <div class="swatch" id="sSwatch" title="Click to copy the colour"></div>
+          <dl class="facts">
+            <dt>Colour</dt><dd class="mono" id="sHex"></dd>
+            <dt>Brush</dt><dd id="sBrush"></dd>
+            <dt>Strokes</dt><dd id="sCount"></dd>
+            <dt>How</dt><dd id="sHow"></dd>
+          </dl>
+        </div>
+        <div class="inkscape-howto">
+          <b>Doing this step yourself in Inkscape</b>
+          <ol>
+            <li>In <b>Layers and Objects</b> (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>L</kbd>) select layer <b id="hLayer"></b>.</li>
+            <li>Pick the <b>Pencil</b> (<kbd>P</kbd>) or <b>Calligraphy</b> tool (<kbd>C</kbd>), width <b id="hWidth"></b>.</li>
+            <li>In <b>Fill and Stroke</b> (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd>) set the stroke to <b class="mono" id="hHex"></b>, round caps.</li>
+            <li>Paint the <span id="hWhere">highlighted</span> strokes.</li>
+          </ol>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="actions">
+          <a id="dlSvg" class="btn primary" href="#">Download Inkscape SVG</a>
+          <button id="openInk">Open in Inkscape</button>
+          <button id="renderInk" title="Render the SVG with Inkscape and show it next to the plan">Check render</button>
+          <button id="dlGuide">Step guide (.txt)</button>
+        </div>
+        <p class="muted" id="jobInfo" style="margin:10px 0 0"></p>
+      </div>
+
+      <div class="card draw-card">
+        <b>Draw it in Inkscape with my cursor</b>
+        <div class="row">
+          <label>Layers <select id="dFrom"></select> to <select id="dTo"></select></label>
+          <label>Speed <select id="dSpeed">
+            <option value="0.008">Careful</option>
+            <option value="0.004" selected>Normal</option>
+            <option value="0.002">Fast</option>
+          </select></label>
+        </div>
+        <div class="row">
+          <button id="dStart" class="primary">Start drawing</button>
+          <button id="dStop" disabled>Stop</button>
+          <span class="muted" id="dEta"></span>
+        </div>
+        <div class="bar"><i id="dBar"></i></div>
+        <div id="drawMsg" class="muted"></div>
+        <ul>
+          <li>Opens its own Inkscape window and moves your mouse. Hands off the mouse while it draws.</li>
+          <li>The first time, GNOME asks to <b>allow remote interaction</b>: click Allow.</li>
+          <li><b>Pause</b>: switch to another window (Alt+Tab). It goes on when Inkscape is active again.</li>
+          <li>Thin layers are painted zoomed in, tile by tile, so every pixel lands exactly.</li>
+          <li>Starting from a later layer continues the drawing saved by an unfinished run.</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:baseline">
+          <b>Layers</b><span class="muted">error left / 255 (lower is closer)</span>
+        </div>
+        <div class="layers" id="layers" style="margin-top:8px"></div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<div id="busy"><div class="card"><div class="spin"></div><div id="busyText">Analysing…</div></div></div>
+<div id="toast"></div>
+
+<script>
+const $ = s => document.querySelector(s);
+let file = null, job = null, steps = [], total = 0;
+let cur = 0, done = 0;           // cur: step being painted, done: strokes of it already on the canvas
+let playing = false, raf = 0;
+const cv = $("#cv"), ctx = cv.getContext("2d"), ov = $("#overlay"), octx = ov.getContext("2d");
+
+function toast(msg) { const t = $("#toast"); t.textContent = msg; t.classList.add("on"); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("on"), 2200); }
+
+async function status() {
+  const s = await fetch("/api/status").then(r => r.json());
+  const c = $("#inkChip");
+  c.textContent = s.inkscape ? "Inkscape found" : "Inkscape not installed";
+  c.className = "chip" + (s.inkscape ? " ok" : "");
+  c.title = s.inkscape ? "" : "sudo apt install inkscape: you can still download the SVG";
+  return s.inkscape;
+}
+
+// ---------- upload ----------
+const drop = $("#drop");
+drop.onclick = () => $("#file").click();
+$("#file").onchange = e => pick(e.target.files[0]);
+drop.ondragover = e => { e.preventDefault(); drop.classList.add("over"); };
+drop.ondragleave = () => drop.classList.remove("over");
+drop.ondrop = e => { e.preventDefault(); drop.classList.remove("over"); pick(e.dataTransfer.files[0]); };
+document.addEventListener("paste", e => { const f = [...e.clipboardData.files].find(f => f.type.startsWith("image/")); if (f && !job) pick(f); });
+
+function pick(f) {
+  if (!f || !f.type.startsWith("image/")) return toast("That is not an image");
+  file = f;
+  drop.innerHTML = `<div><img src="${URL.createObjectURL(f)}"><div class="muted" style="margin-top:8px">${f.name} · click to change</div></div>`;
+  $("#go").disabled = false;
+}
+
+$("#go").onclick = async () => {
+  const q = new URLSearchParams({ detail: $("#detail").value, max: $("#size").value, colours: $("#colours").value,
+                                  ink: $("#ink").checked ? 1 : 0, name: file.name });
+  $("#busy").style.display = "grid"; $("#busyText").textContent = "Analysing and planning the layers…";
+  try {
+    const r = await fetch("/api/plan?" + q, { method: "POST", body: file });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error);
+    await load(j.id, j);
+    history.pushState(null, "", "#" + j.id);
+  } catch (e) { toast(e.message); }
+  $("#busy").style.display = "none";
+};
+
+async function recent() {
+  const list = await fetch("/api/jobs").then(r => r.json());
+  if (!list.length) return;
+  $("#recent").innerHTML = `<div class="muted" style="margin-bottom:6px">Earlier paintings</div>` +
+    list.map(j => `<a class="btn" href="#${j.id}">${j.name} <span class="muted">${j.width}×${j.height}</span></a>`).join("");
+}
+
+// ---------- result ----------
+async function load(id, summary) {
+  $("#busy").style.display = "grid"; $("#busyText").textContent = "Loading strokes…";
+  summary = summary || await fetch(`/jobs/${id}/summary.json`).then(r => { if (!r.ok) throw new Error("painting not found"); return r.json(); });
+  const layers = await fetch(`/jobs/${id}/strokes.json`).then(r => r.json());
+  job = summary;
+  steps = []; total = 0;
+  layers.forEach((L, li) => L.steps.forEach((s, si) => {
+    steps.push({ li, si, layer: L, hex: s.hex, segs: s.segments, start: total });
+    total += s.segments.length;
+  }));
+  cv.width = ov.width = job.width; cv.height = ov.height = job.height;
+  ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, cv.width, cv.height); cur = 0; done = 0;
+  $("#orig").src = `/jobs/${id}/target.png`;
+  $("#scrub").max = total;
+  $("#dlSvg").href = `/jobs/${id}/${job.svg}?download`;
+  $("#dlSvg").setAttribute("download", job.svg);
+  $("#jobInfo").textContent = `${job.width}×${job.height} px · ${layers.length} layers · ${steps.length} steps · ` +
+    `${total.toLocaleString()} strokes · planned in ${job.seconds}s`;
+  $("#layers").innerHTML = job.layers.map((L, i) => `
+    <div class="layer" data-li="${i}">
+      <img src="/jobs/${id}/layer${i + 1}.png" alt="">
+      <div>
+        <div class="n">${i + 1}. ${L.name} <span class="muted">· ${L.brush}px brush</span></div>
+        <div class="meta">${L.steps.length} colours · ${L.steps.reduce((a, s) => a + s.count, 0).toLocaleString()} strokes ·
+          error <span class="err">${L.error}</span></div>
+        <div class="chips">${L.steps.map((s, si) => `<i style="background:#${s.hex}" data-si="${si}" title="#${s.hex} · ${s.count} strokes"></i>`).join("")}</div>
+      </div>
+    </div>`).join("");
+  $("#layers").onclick = e => {
+    const el = e.target.closest(".layer"); if (!el) return;
+    const li = +el.dataset.li, si = e.target.dataset.si !== undefined ? +e.target.dataset.si : 0;
+    const k = steps.findIndex(s => s.li === li && s.si === si);
+    pause(); goto(k, 0);
+  };
+  const opts = job.layers.map((L, i) => `<option value="${i + 1}">${i + 1}. ${L.name}</option>`).join("");
+  $("#dFrom").innerHTML = opts; $("#dTo").innerHTML = opts; $("#dTo").value = job.layers.length;
+  estimate(); pollDraw();
+  $("#uploadView").style.display = "none"; $("#result").style.display = "grid"; $("#newBtn").style.display = "";
+  $("#busy").style.display = "none";
+  pause(); goto(0, 0);
+}
+
+function path(c, segs, from, to, w) {
+  const o = w <= 1.5 ? 0.5 : 0;
+  c.beginPath();
+  for (let i = from; i < to; i++) {
+    const [x0, y0, x1, y1] = segs[i];
+    c.moveTo(x0 + o, y0 + o);
+    c.lineTo(x1 + o + (x0 === x1 && y0 === y1 ? 0.01 : 0), y1 + o);
+  }
+}
+
+function drawRange(k, from, to) {
+  const s = steps[k], w = s.layer.brush;
+  ctx.strokeStyle = "#" + s.hex; ctx.lineWidth = w;
+  ctx.lineCap = w <= 1.5 ? "square" : "round"; ctx.lineJoin = "round";
+  path(ctx, s.segs, from, to, w); ctx.stroke();
+}
+
+// put the canvas at "step k with n of its strokes painted"
+function goto(k, n) {
+  k = Math.max(0, Math.min(k, steps.length - 1));
+  if (k < cur || (k === cur && n < done)) {           // going back: repaint from the blank canvas
+    ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, cv.width, cv.height);
+    cur = 0; done = 0;
+  }
+  while (cur < k) { drawRange(cur, done, steps[cur].segs.length); cur++; done = 0; }
+  if (n > done) { drawRange(k, done, n); done = n; }
+  ui();
+}
+
+function gotoStroke(g) {  // global stroke index
+  let k = steps.findIndex(s => g < s.start + s.segs.length);
+  if (k < 0) k = steps.length - 1;
+  goto(k, Math.min(g - steps[k].start, steps[k].segs.length));
+}
+
+function highlight() {
+  octx.clearRect(0, 0, ov.width, ov.height);
+  if (!$("#hl").checked || playing) return;
+  const s = steps[cur];
+  octx.strokeStyle = "rgba(255, 0, 170, .55)"; octx.lineWidth = Math.max(3, s.layer.brush + 2); octx.lineCap = "round";
+  path(octx, s.segs, 0, s.segs.length, 2); octx.stroke();
+}
+
+function ui() {
+  const s = steps[cur], L = s.layer, nL = job.layers.length;
+  const stepNo = cur + 1, g = s.start + done;
+  $("#scrub").value = g;
+  $("#sLayer").textContent = `Layer ${s.li + 1} of ${nL} · ${L.name}`;
+  $("#sTitle").textContent = `Step ${stepNo} of ${steps.length}` + (s.si === 0 ? " · new brush" : "");
+  $("#sSwatch").style.background = "#" + s.hex;
+  $("#sHex").textContent = "#" + s.hex;
+  $("#sBrush").textContent = `${L.brush}px`;
+  $("#sCount").textContent = `${done.toLocaleString()} / ${s.segs.length.toLocaleString()} painted`;
+  $("#sHow").textContent = job.layers[s.li].help;
+  $("#hLayer").textContent = `“${s.li + 1} ${L.name} (${L.brush}px)” › “Step ${stepNo}”`;
+  $("#hWidth").textContent = `${L.brush}px`;
+  $("#hHex").textContent = "#" + s.hex;
+  $("#hWhere").textContent = $("#hl").checked ? "pink highlighted" : "";
+  $("#ptext").textContent = `${g.toLocaleString()} of ${total.toLocaleString()} strokes · ${Math.round(100 * g / total)}%` +
+    (g >= total ? " · finished, error " + job.layers[nL - 1].error + "/255" : "");
+  document.querySelectorAll(".layer").forEach(el => el.classList.toggle("active", +el.dataset.li === s.li));
+  document.querySelectorAll(".layer .chips i").forEach(el =>
+    el.classList.toggle("on", +el.closest(".layer").dataset.li === s.li && +el.dataset.si === s.si));
+  highlight();
+}
+
+function tick() {
+  let budget = +$("#speed").value;
+  while (budget > 0 && playing) {
+    const s = steps[cur], left = s.segs.length - done;
+    if (left <= 0) {
+      if (cur === steps.length - 1) { pause(); break; }
+      cur++; done = 0; continue;
+    }
+    const n = Math.min(left, budget);
+    drawRange(cur, done, done + n); done += n; budget -= n;
+  }
+  ui();
+  if (playing) raf = requestAnimationFrame(tick);
+}
+function play() {
+  if (cur === steps.length - 1 && done === steps[cur].segs.length) goto(0, 0);
+  playing = true; $("#play").textContent = "❚❚ Pause"; raf = requestAnimationFrame(tick);
+}
+function pause() { playing = false; cancelAnimationFrame(raf); $("#play").textContent = "▶ Play"; if (job) ui(); }
+
+$("#play").onclick = () => playing ? pause() : play();
+$("#next").onclick = () => { pause(); done < steps[cur].segs.length ? goto(cur, steps[cur].segs.length) : goto(cur + 1, steps[Math.min(cur + 1, steps.length - 1)].segs.length); };
+$("#prev").onclick = () => { pause(); goto(cur - 1, steps[Math.max(cur - 1, 0)].segs.length); };
+$("#restart").onclick = () => { pause(); goto(0, 0); };
+$("#end").onclick = () => { pause(); goto(steps.length - 1, steps[steps.length - 1].segs.length); };
+$("#scrub").oninput = e => { const g = +e.target.value; pause(); gotoStroke(g); };  // pause() redraws the slider
+$("#hl").onchange = ui;
+const showOrig = on => $("#frame").classList.toggle("show-orig", on);
+$("#origBtn").onpointerdown = () => showOrig(true);
+$("#origBtn").onpointerup = $("#origBtn").onpointerleave = () => showOrig(false);
+$("#sSwatch").onclick = () => navigator.clipboard.writeText(steps[cur].hex).then(() => toast("Copied #" + steps[cur].hex));
+document.addEventListener("keydown", e => {
+  if (!job || e.target.matches("input, select")) return;
+  const map = { " ": "#play", ArrowRight: "#next", ArrowLeft: "#prev", Home: "#restart", End: "#end" };
+  if (map[e.key]) { e.preventDefault(); $(map[e.key]).click(); }
+  if (e.key === "o" && !e.repeat) showOrig(true);
+});
+document.addEventListener("keyup", e => { if (e.key === "o") showOrig(false); });
+
+$("#openInk").onclick = async () => {
+  const r = await fetch(`/api/open/${job.id}`, { method: "POST" }).then(r => r.json());
+  toast(r.ok ? "Opening in Inkscape…" : r.error);
+};
+$("#renderInk").onclick = async () => {
+  $("#busy").style.display = "grid"; $("#busyText").textContent = "Inkscape is rendering the SVG…";
+  const r = await fetch(`/api/render/${job.id}`, { method: "POST" }).then(r => r.json());
+  $("#busy").style.display = "none";
+  if (r.error) return toast(r.error);
+  window.open(r.png, "_blank");
+};
+$("#dlGuide").onclick = () => {
+  const lines = [`InkPaint step guide: ${job.name} (${job.width}×${job.height} px)`, ""];
+  job.layers.forEach((L, li) => {
+    lines.push(`LAYER ${li + 1}: ${L.name}, ${L.brush}px brush, ${L.help}. Error after this layer: ${L.error}/255`);
+    L.steps.forEach((s, si) => {
+      const k = steps.findIndex(x => x.li === li && x.si === si);
+      lines.push(`  Step ${k + 1}: colour #${s.hex}, ${s.count} strokes`);
+    });
+    lines.push("");
+  });
+  const a = Object.assign(document.createElement("a"), {
+    href: URL.createObjectURL(new Blob([lines.join("\n")], { type: "text/plain" })), download: job.name + "-steps.txt" });
+  a.click();
+};
+$("#newBtn").onclick = () => { location.hash = ""; };
+
+
+// ---------- drawing in Inkscape ----------
+let drawTimer = 0;
+function estimate() {
+  const a = +$("#dFrom").value, b = +$("#dTo").value;
+  const n = job.layers.slice(a - 1, b).reduce((t, L) => t + L.steps.reduce((x, s) => x + s.count, 0), 0);
+  const rate = { "0.008": 11, "0.004": 17, "0.002": 22 }[$("#dSpeed").value];
+  const min = Math.round(n / rate / 60 * 1.15);
+  $("#dEta").textContent = `${n.toLocaleString()} strokes · about ${min < 90 ? min + " min" : (min / 60).toFixed(1) + " h"}`;
+}
+["#dFrom", "#dTo", "#dSpeed"].forEach(id => $(id).onchange = estimate);
+$("#dStart").onclick = async () => {
+  if (+$("#dFrom").value > +$("#dTo").value) return toast("The first layer comes after the last one");
+  const q = new URLSearchParams({ from: $("#dFrom").value, to: $("#dTo").value, delay: $("#dSpeed").value });
+  const r = await fetch(`/api/draw/${job.id}/start?` + q, { method: "POST" }).then(r => r.json());
+  if (r.error) return toast(r.error);
+  toast("Starting Inkscape… hands off the mouse");
+  pollDraw();
+};
+$("#dStop").onclick = () => fetch(`/api/draw/${job.id}/stop`, { method: "POST" }).then(() => toast("Stopping…"));
+async function pollDraw() {
+  clearTimeout(drawTimer);
+  if (!job) return;
+  const id = job.id;
+  const s = await fetch(`/api/draw/${id}`).then(r => r.json()).catch(() => null);
+  if (!s || !job || job.id !== id) return;
+  const live = s.running;
+  $("#dStart").disabled = live || !!s.other; $("#dStop").disabled = !live;
+  const m = $("#drawMsg");
+  m.className = s.state === "error" ? "err" : "muted";
+  if (s.other) m.textContent = "Inkscape is busy drawing another painting.";
+  else if (s.state === "idle") m.textContent = "";
+  else {
+    const pct = s.total ? Math.round(100 * s.done / s.total) : 0;
+    $("#dBar").style.width = pct + "%";
+    const left = s.rate && s.total ? Math.round((s.total - s.done) / s.rate / 60) : null;
+    m.innerHTML = `<b>${s.state}</b> · ${(s.done || 0).toLocaleString()} / ${(s.total || 0).toLocaleString()} strokes (${pct}%)` +
+      (s.hex ? ` · <span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:#${s.hex};vertical-align:middle"></span>` : "") +
+      (live && left !== null ? ` · ~${left} min left` : "") + `<br>${s.message || ""}`;
+    if (s.state === "done") m.innerHTML += ` · <a href="/jobs/${id}/${job.name}-drawn.svg?download">download what was drawn</a>`;
+  }
+  if (live) drawTimer = setTimeout(pollDraw, 1000);
+}
+
+async function route() {
+  const id = location.hash.slice(1);
+  pause();
+  if (id) {
+    try { await load(id); } catch (e) { toast(e.message); location.hash = ""; }
+  } else {
+    job = null;
+    $("#result").style.display = "none"; $("#uploadView").style.display = ""; $("#newBtn").style.display = "none";
+    recent();
+  }
+}
+window.addEventListener("hashchange", route);
+status(); route();
+</script>
+</body>
+</html>
